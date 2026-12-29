@@ -540,7 +540,8 @@ bool OptsInternal::Parse(boost::program_options::variables_map &vm, RPiCamApp *a
 			std::cout << "Available cameras" << std::endl << "-----------------" << std::endl;
 			for (auto const &cam : cameras)
 			{
-				cam->acquire();
+				// A camera in use by another process cannot be configured to list its modes.
+				bool busy = cam->acquire() == -EBUSY;
 
 				std::stringstream sensor_props;
 				sensor_props << idx++ << " : " << *cam->properties().get(libcamera::properties::Model) << " [";
@@ -575,6 +576,14 @@ bool OptsInternal::Parse(boost::program_options::variables_map &vm, RPiCamApp *a
 				sensor_props.seekp(-1, sensor_props.cur);
 				sensor_props << "] (" << cam->id() << ")";
 				std::cout << sensor_props.str() << std::endl;
+
+				if (busy)
+				{
+					std::cout << "    BUSY: Camera is in use, unable to enumerate modes, properties and controls."
+							  << std::endl
+							  << std::endl;
+					continue;
+				}
 
 				ControlInfoMap control_map;
 				Size max_size;
@@ -898,12 +907,20 @@ bool OptsInternal::ParseVideo()
 		codec = "h264";
 	else if (strcasecmp(codec.c_str(), "libav") == 0)
 		codec = "libav";
-	else if (strcasecmp(codec.c_str(), "yuv420") == 0)
-		codec = "yuv420";
+	else if (strcasecmp(codec.c_str(), "raw") == 0 || strcasecmp(codec.c_str(), "yuv420") == 0)
+		codec = "raw"; // "yuv420" is kept for backward compatibility
 	else if (strcasecmp(codec.c_str(), "mjpeg") == 0)
 		codec = "mjpeg";
 	else
 		throw std::runtime_error("unrecognised codec " + codec);
+	if (strcasecmp(pixel_format.c_str(), "yuv420") == 0)
+		pixel_format = "yuv420";
+	else if (strcasecmp(pixel_format.c_str(), "nv12") == 0)
+		pixel_format = "nv12";
+	else
+		throw std::runtime_error("unrecognised pixel format " + pixel_format);
+	if (pixel_format == "nv12" && codec == "mjpeg")
+		throw std::runtime_error("the mjpeg codec does not support the nv12 pixel format");
 	if (strcasecmp(initial.c_str(), "pause") == 0)
 		pause = true;
 	else if (strcasecmp(initial.c_str(), "record") == 0)
@@ -946,6 +963,7 @@ void OptsInternal::PrintVideo() const
 	std::cerr << "    inline: " << inline_headers << std::endl;
 	std::cerr << "    save-pts: " << save_pts << std::endl;
 	std::cerr << "    codec: " << codec << std::endl;
+	std::cerr << "    pixel-format: " << pixel_format << std::endl;
 	std::cerr << "    quality (for MJPEG): " << quality << std::endl;
 	std::cerr << "    keypress: " << keypress << std::endl;
 	std::cerr << "    signal: " << signal << std::endl;
